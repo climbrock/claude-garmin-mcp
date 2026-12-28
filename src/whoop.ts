@@ -123,12 +123,14 @@ async function collect(env: Env, path: string, start: string, end: string): Prom
   throw new WhoopError("Too much WHOOP data for one request. Ask for a shorter range.");
 }
 
-/** Calendar date at a UTC time, in the offset WHOOP recorded (such as "-06:00"). */
-export function localDate(iso: string, offset?: string): string {
+/** Local date and time (YYYY-MM-DDTHH:MM) at a UTC time, in the offset WHOOP recorded (such as "-06:00"). */
+export function localTime(iso: string, offset?: string): string {
   const m = /^([+-])(\d{2}):?(\d{2})$/.exec(offset ?? "");
   const min = m ? (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
-  return new Date(Date.parse(iso) + min * 60_000).toISOString().slice(0, 10);
+  return new Date(Date.parse(iso) + min * 60_000).toISOString().slice(0, 16);
 }
+
+export const localDate = (iso: string, offset?: string) => localTime(iso, offset).slice(0, 10);
 
 const r1 = (n: unknown) => (typeof n === "number" ? Math.round(n * 10) / 10 : null);
 const sec = (n: unknown) => (typeof n === "number" ? Math.round(n / 1000) : null);
@@ -155,7 +157,7 @@ export async function whoopDays(env: Env, startDate: string, endDate: string): P
     const asleep = sec((g.total_light_sleep_time_milli ?? 0) + (g.total_slow_wave_sleep_time_milli ?? 0) + (g.total_rem_sleep_time_milli ?? 0))!;
     const o = day(d);
     if ((o.sleepSeconds ?? 0) >= asleep) continue;
-    Object.assign(o, { sleepSeconds: asleep, deepSeconds: sec(g.total_slow_wave_sleep_time_milli), remSeconds: sec(g.total_rem_sleep_time_milli), awakeSeconds: sec(g.total_awake_time_milli), sleepPerformance: r1(x.score.sleep_performance_percentage), respiratoryRate: r1(x.score.respiratory_rate) });
+    Object.assign(o, { sleepStart: localTime(x.start, x.timezone_offset), sleepEnd: localTime(x.end, x.timezone_offset), sleepSeconds: asleep, deepSeconds: sec(g.total_slow_wave_sleep_time_milli), remSeconds: sec(g.total_rem_sleep_time_milli), awakeSeconds: sec(g.total_awake_time_milli), sleepPerformance: r1(x.score.sleep_performance_percentage), respiratoryRate: r1(x.score.respiratory_rate) });
   }
   const cycleDay = new Map<string, string>();
   for (const x of recoveries) {
