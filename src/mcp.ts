@@ -2,9 +2,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import type { Env, Props } from "./env";
-import { allowedLogin } from "./env";
+import { allowedLogin, publicOrigin } from "./env";
 import { garminGet, GarminError, type Query } from "./garmin";
 import { chunkRange, daySpan, MAX_CHUNK_DAYS, MAX_RANGE_DAYS, mergeChunks } from "./ranges";
+import { WHOOP_MAX_DAYS, whoopConfigured, whoopDays, WhoopError, whoopLink } from "./whoop";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const range = {
@@ -36,13 +37,13 @@ function result(data: unknown) {
 }
 
 function failure(err: unknown) {
-  const message = err instanceof GarminError ? err.message : `Unexpected error: ${(err as Error)?.message ?? err}`;
+  const message = err instanceof GarminError || err instanceof WhoopError ? err.message : `Unexpected error: ${(err as Error)?.message ?? err}`;
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
 
 type Shape = Record<string, z.ZodType>;
 
-function buildServer(env: Env): McpServer {
+function buildServer(env: Env, origin: string): McpServer {
   const server = new McpServer({ name: "garmin-mcp", version: "0.1.0" });
 
   const tool = <S extends Shape>(
@@ -145,6 +146,34 @@ function buildServer(env: Env): McpServer {
   tool("get_profile_settings", "Profile settings: units, time zone, height, weight, etc.", {},
     () => ["/userprofile-service/userprofile/settings"]);
 
+  if (whoopConfigured(env)) {
+    server.registerTool(
+      "whoop_connect_link",
+      { description: "Get a one-time link (10 minutes) for the owner to link their WHOOP account. Needed once, or if WHOOP access stops working.", inputSchema: {}, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
+      (async () => {
+        try {
+          return result({ url: await whoopLink(env, origin) });
+        } catch (err) {
+          return failure(err);
+        }
+      }) as never,
+    );
+    server.registerTool(
+      "whoop_get_days",
+      { description: `WHOOP per day (the day you woke up): recovery score, HRV (ms), resting heart rate, sleep, strain and workouts. Up to ${WHOOP_MAX_DAYS} days.`, inputSchema: range, annotations: { readOnlyHint: true, openWorldHint: true } },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (async (a: any) => {
+        try {
+          const span = daySpan(a.startDate, a.endDate);
+          if (!(span >= 1) || span > WHOOP_MAX_DAYS) throw new WhoopError(`Ask for 1 to ${WHOOP_MAX_DAYS} days.`);
+          return result(await whoopDays(env, a.startDate, a.endDate));
+        } catch (err) {
+          return failure(err);
+        }
+      }) as never,
+    );
+  }
+
   return server;
 }
 
@@ -154,7 +183,7 @@ export const mcpHandler = {
     if (!ctx.props?.login || ctx.props.login.toLowerCase() !== allowedLogin(env)) {
       return new Response("Forbidden", { status: 403 });
     }
-    const server = buildServer(env);
+    const server = buildServer(env, publicOrigin(request, env));
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return transport.handleRequest(request);

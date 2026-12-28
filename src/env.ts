@@ -10,6 +10,9 @@ export interface Env {
   GARMIN_API_KEY: string;
   GITHUB_CLIENT_ID: string;
   GITHUB_CLIENT_SECRET: string;
+  /** Optional. WHOOP developer app, only needed for the whoop_ tools. */
+  WHOOP_CLIENT_ID?: string;
+  WHOOP_CLIENT_SECRET?: string;
 }
 
 /** What the OAuth provider stores in each grant and hands to the MCP handler. */

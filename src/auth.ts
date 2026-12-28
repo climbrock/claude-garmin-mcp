@@ -1,6 +1,7 @@
 import type { AuthRequest } from "@cloudflare/workers-oauth-provider";
 import type { Env, Props } from "./env";
 import { allowedLogin, publicOrigin } from "./env";
+import { whoopCallback, whoopConnect } from "./whoop";
 
 // Login for MCP clients (Claude): the OAuth provider sends the user here, we show what is asking
 // for access, then sign them in with GitHub and only let ALLOWED_GITHUB_LOGIN through.
@@ -156,6 +157,8 @@ export const authHandler = {
       if (pathname === "/authorize" && request.method === "GET") return await showConsent(request, env);
       if (pathname === "/authorize" && request.method === "POST") return await approve(request, env);
       if (pathname === "/callback" && request.method === "GET") return await callback(request, env);
+      if (pathname === "/whoop/connect" && request.method === "GET") return await whoopConnect(request, env, publicOrigin(request, env));
+      if (pathname === "/whoop/callback" && request.method === "GET") return await whoopCallback(request, env, publicOrigin(request, env));
       if (pathname === "/") return home(request, env);
     } catch (err) {
       console.error("auth error", err);
