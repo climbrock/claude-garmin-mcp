@@ -135,6 +135,10 @@ export const localDate = (iso: string, offset?: string) => localTime(iso, offset
 const r1 = (n: unknown) => (typeof n === "number" ? Math.round(n * 10) / 10 : null);
 const sec = (n: unknown) => (typeof n === "number" ? Math.round(n / 1000) : null);
 
+const kcal = (kj: unknown) => (typeof kj === "number" ? Math.round(kj / 4.184) : null);
+/** Seconds in heart-rate zones 0 to 5, or null when WHOOP sent none. */
+const zones = (z: Rec | undefined) => (z ? ["zero", "one", "two", "three", "four", "five"].map((k) => sec(z[`zone_${k}_milli`]) ?? 0) : null);
+
 /** One row per day (the day you woke up): recovery, main sleep, strain and workouts. */
 export async function whoopDays(env: Env, startDate: string, endDate: string): Promise<{ days: Rec[] }> {
   const DAY = 86_400_000;
@@ -149,8 +153,13 @@ export async function whoopDays(env: Env, startDate: string, endDate: string): P
   const day = (d: string) => days.get(d) ?? days.set(d, { date: d }).get(d)!;
   const sleepDay = new Map<string, string>();
   for (const x of sleeps) {
-    if (x.nap) continue;
     const d = localDate(x.end, x.timezone_offset);
+    if (x.nap) {
+      const n = x.score?.stage_summary;
+      const nap = n ? sec((n.total_light_sleep_time_milli ?? 0) + (n.total_slow_wave_sleep_time_milli ?? 0) + (n.total_rem_sleep_time_milli ?? 0))! : 0;
+      if (nap > 0) { const o = day(d); o.napSeconds = (o.napSeconds ?? 0) + nap; }
+      continue;
+    }
     sleepDay.set(String(x.id), d);
     const g = x.score?.stage_summary;
     if (!g) continue;
@@ -158,6 +167,12 @@ export async function whoopDays(env: Env, startDate: string, endDate: string): P
     const o = day(d);
     if ((o.sleepSeconds ?? 0) >= asleep) continue;
     Object.assign(o, { sleepStart: localTime(x.start, x.timezone_offset), sleepEnd: localTime(x.end, x.timezone_offset), sleepSeconds: asleep, deepSeconds: sec(g.total_slow_wave_sleep_time_milli), remSeconds: sec(g.total_rem_sleep_time_milli), awakeSeconds: sec(g.total_awake_time_milli), sleepPerformance: r1(x.score.sleep_performance_percentage), respiratoryRate: r1(x.score.respiratory_rate) });
+    const q = x.score.sleep_needed;
+    Object.assign(o, {
+      sleepNeedSeconds: q ? sec((q.baseline_milli ?? 0) + (q.need_from_sleep_debt_milli ?? 0) + (q.need_from_recent_strain_milli ?? 0) + (q.need_from_recent_nap_milli ?? 0)) : null,
+      sleepDebtSeconds: sec(q?.need_from_sleep_debt_milli), lightSeconds: sec(g.total_light_sleep_time_milli), disturbances: g.disturbance_count ?? null,
+      sleepConsistency: r1(x.score.sleep_consistency_percentage), sleepEfficiency: r1(x.score.sleep_efficiency_percentage),
+    });
   }
   const cycleDay = new Map<string, string>();
   for (const x of recoveries) {
@@ -169,11 +184,11 @@ export async function whoopDays(env: Env, startDate: string, endDate: string): P
   }
   for (const x of cycles) {
     const d = cycleDay.get(String(x.id));
-    if (d && x.score) Object.assign(day(d), { strain: r1(x.score.strain), strainFinal: Boolean(x.end) });
+    if (d && x.score) Object.assign(day(d), { strain: r1(x.score.strain), strainFinal: Boolean(x.end), kcal: kcal(x.score.kilojoule), steps: x.step_count ?? null });
   }
   for (const x of workouts) {
     const o = day(localDate(x.start, x.timezone_offset));
-    (o.workouts ??= []).push({ sport: x.sport_name ?? null, start: x.start, minutes: Math.round((Date.parse(x.end) - Date.parse(x.start)) / 60_000), strain: r1(x.score?.strain), avgHr: x.score?.average_heart_rate ?? null, maxHr: x.score?.max_heart_rate ?? null });
+    (o.workouts ??= []).push({ sport: x.sport_name ?? null, start: x.start, minutes: Math.round((Date.parse(x.end) - Date.parse(x.start)) / 60_000), strain: r1(x.score?.strain), avgHr: x.score?.average_heart_rate ?? null, maxHr: x.score?.max_heart_rate ?? null, kcal: kcal(x.score?.kilojoule), distanceMeters: r1(x.score?.distance_meter), climbMeters: r1(x.score?.altitude_gain_meter), zoneSeconds: zones(x.score?.zone_durations ?? x.score?.zone_duration) });
   }
   return { days: [...days.values()].filter((o) => o.date >= startDate && o.date <= endDate).sort((a, b) => (a.date < b.date ? -1 : 1)) };
 }
